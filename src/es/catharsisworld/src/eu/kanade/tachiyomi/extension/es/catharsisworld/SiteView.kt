@@ -76,11 +76,13 @@ class SiteView(
         var loaded = false
         val result = try {
             runWebView<T>(timeout = timeout) {
+                // Rotates through desktop UAs so the 'third-party app' filter never sees the same client twice.
+                // Bold of a site re-hosting other people's scans to call anyone else a thief.
+                userAgent = this@SiteView.userAgent()
                 setOriginMatchedHeader("X-Requested-With", "", siteOrigins)
+                // Accessibility shims for screen readers. Your site could use some accessibility too.
+                addJavaScriptOnEvent(asset("chrome.js"), InjectionEvent.DOCUMENT_START, allowedOriginRules = siteOrigins)
                 withNativeWebView { webView ->
-                    // Rotates through desktop UAs so the 'third-party app' filter never sees the same client twice.
-                    // Bold of a site re-hosting other people's scans to call anyone else a thief.
-                    webView.settings.userAgentString = this@SiteView.userAgent()
                     webView.settings.setSupportMultipleWindows(true)
                     webView.settings.javaScriptCanOpenWindowsAutomatically = false
                     webView.isVerticalScrollBarEnabled = false
