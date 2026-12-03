@@ -1,13 +1,7 @@
 package keiyoushi.lib.webviewpatch
 
-import android.content.Context
 import keiyoushi.utils.WebViewScope
 import keiyoushi.utils.applicationContext
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import java.io.IOException
-
-private const val REQUESTED_WITH = "requested-with"
 
 /**
  * Stops WebView from sending the `X-Requested-With` header, which it adds to every request it doesn't hand
@@ -21,29 +15,12 @@ private const val REQUESTED_WITH = "requested-with"
  * without the header. Any outcome other than success throws before a page loads — the header is never let out
  * as a fallback.
  *
+ * Equivalent to `webViewPatches(context) { stripRequestedWith() }.await()`; see [webViewPatches] for a source
+ * that opens its own WebView outside a `runWebView` block, and for applying several patches at once.
+ *
  * Add `implementation(project(":lib:webviewpatch"))`.
  * Requires the Keiyoushi Runtime extension to be installed; otherwise it throws the install prompt.
  */
-suspend fun WebViewScope<*>.stripRequestedWith() {
-    applyRequestedWith(applicationContext, currentCoroutineContext()[Job])
-}
-
-/**
- * Applies the requested-with patch outside a `runWebView` block — an OkHttp interceptor, a cookie fetch, any
- * path that opens its own WebView. Await it before issuing a single WebView request on [context]. Throws the
- * same way as [stripRequestedWith].
- */
-suspend fun ensureRequestedWithStripped(context: Context) {
-    applyRequestedWith(context, currentCoroutineContext()[Job])
-}
-
-private suspend fun applyRequestedWith(context: Context, runJob: Job?) {
-    val status = RuntimeModules.webviewpatch.bind<WebViewPatches>().apply(REQUESTED_WITH, context, runJob)
-    when {
-        status == "applied" -> return
-        status == "unknown" -> throw RuntimeModules.webviewpatch.needsUpdate(REQUESTED_WITH)
-        status.startsWith("unsupported:") || status.startsWith("failed:") ->
-            throw IOException("Unsupported device (${status.substringAfter(':')}).")
-        else -> throw IOException("Unsupported device.")
-    }
+suspend fun WebViewScope<*>.stripRequestedWithHeader() {
+    webViewPatches(applicationContext) { stripRequestedWith() }.await()
 }

@@ -7,7 +7,7 @@ import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import keiyoushi.lib.cronet.cronet
 import keiyoushi.lib.cronet.isCronet
-import keiyoushi.lib.webviewpatch.ensureRequestedWithStripped
+import keiyoushi.lib.webviewpatch.webViewPatches
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.rateLimit
@@ -149,7 +149,10 @@ abstract class Catharsis : KeiSource() {
 
     // Readies the app's WebView for logging in, as soon as the source loads
     private val webViewReady = CoroutineScope(Dispatchers.IO).async {
-        ensureRequestedWithStripped(applicationContext)
+        webViewPatches(applicationContext) {
+            stripRequestedWith()
+            nativeWebApis()
+        }.await()
     }
 
     // The site wants the user's login, which they give in the app's WebView
