@@ -22,7 +22,6 @@ import keiyoushi.network.get
 import keiyoushi.network.post
 import keiyoushi.network.rateLimit
 import keiyoushi.utils.asJsoup
-import keiyoushi.utils.attrOrNull
 import keiyoushi.utils.getIntOrNull
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.getTurnstileToken
@@ -385,20 +384,21 @@ abstract class CatharsisWorld :
         return ChapterLoad(blob, chapterId, stream.turboStreamValue("nombre")?.stringOrNull)
     }
 
-    // Signer of the reader build the chapter page loads, its bundle hash kept per bundle and seed; caller holds sessionMutex
+    // Signer of the reader build the chapter page loads, its secret kept per bundle and vault attributes; caller holds sessionMutex
     private suspend fun readerSigner(document: Document, chapterPage: HttpUrl): ReaderSigner {
         val bundleUrl = document.selectFirst("link[rel=modulepreload][href*=/chapter-viewer-]")?.absUrl("href")
-        val seed = document.getElementById("cw-reader-vault")?.attrOrNull("data-cw-seed")
-        if (bundleUrl == null || seed == null) throw IOException(READER_CHANGED)
-        val key = "$bundleUrl#$seed"
-        val bundleHash = preferences.getString(READER_HASH_PREF, null)
+        val vault = document.getElementById("cw-reader-vault")
+        if (bundleUrl == null || vault == null) throw IOException(READER_CHANGED)
+        val attrs = vault.dataset().filterKeys { it.startsWith("cw-") }
+        val key = "$bundleUrl#" + attrs.toSortedMap().entries.joinToString("#") { "${it.key}=${it.value}" }
+        val secret = preferences.getString(READER_SECRET_PREF, null)
             ?.takeIf { it.substringBeforeLast(' ') == key }
             ?.substringAfterLast(' ')
             ?: run {
                 val bundle = client.get(bundleUrl, Fetch.SCRIPT.from(chapterPage)).body.string()
-                ReaderSecret.bundleHash(bundle, seed).also { preferences.edit().putString(READER_HASH_PREF, "$key $it").apply() }
+                ReaderSecret.extractSecret(bundle, attrs).also { preferences.edit().putString(READER_SECRET_PREF, "$key $it").apply() }
             }
-        return ReaderSigner("cw", bundleHash, seed)
+        return ReaderSigner("cw", secret)
     }
 
     // "<manga id>/<number>" as the site's chapter page
@@ -456,6 +456,6 @@ abstract class CatharsisWorld :
         private const val QUALITY_DEFAULT = "hd"
         private const val OLD_HD_PREF = "hd_quality"
         private const val OLD_WEBVIEW_PREF = "webview_browser"
-        private const val READER_HASH_PREF = "reader_hash"
+        private const val READER_SECRET_PREF = "reader_hash"
     }
 }
