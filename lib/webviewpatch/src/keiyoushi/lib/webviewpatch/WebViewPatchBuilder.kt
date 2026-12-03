@@ -2,7 +2,6 @@ package keiyoushi.lib.webviewpatch
 
 import android.content.Context
 import android.os.Bundle
-import keiyoushi.lib.runtime.RuntimeUnavailableException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import java.io.IOException
@@ -91,14 +90,15 @@ fun webViewPatches(context: Context, declare: WebViewPatchBuilder.() -> Unit): W
 
 private suspend fun applyPatches(context: Context, requests: Map<String, PatchSpec>): Map<String, WebViewPatchOutcome> {
     val runJob = currentCoroutineContext()[Job]
-    val response = try {
+    val patches = try {
         RuntimeModules.webviewpatch.bind<WebViewPatches>()
-            .applyAll(buildRequest(requests), context, runJob)
-    } catch (e: RuntimeUnavailableException) {
-        // Runtime missing or too old to serve the batch contract: a required patch fails loudly, the rest no-op.
+    } catch (e: IOException) {
+        // bind() throws only when the runtime is missing or too old to serve the batch contract: a required
+        // patch fails loudly, the rest no-op.
         if (requests.any { it.value.required }) throw e
         return requests.keys.associateWith { WebViewPatchOutcome.NeedsRuntimeUpdate }
     }
+    val response = patches.applyAll(buildRequest(requests), context, runJob)
     val results = parseResponse(response)
     return requests.mapValues { (id, spec) ->
         // A missing id means the runtime didn't serve it (an older contract): treat as needing an update.
