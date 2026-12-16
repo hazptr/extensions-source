@@ -358,7 +358,9 @@ private suspend fun Call.await(callStack: Array<StackTraceElement>): Response = 
         object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 if (continuation.isCancelled) return
-                continuation.resumeWithException(IOException(e.message, e).apply { stackTrace = callStack })
+                // Keeps the type callers catch, with the caller's stack attached
+                e.addSuppressed(Exception("Called from").apply { stackTrace = callStack })
+                continuation.resumeWithException(e)
             }
 
             override fun onResponse(call: Call, response: Response) {

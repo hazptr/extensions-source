@@ -15,6 +15,7 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody
 import okhttp3.Response
+import java.io.IOException
 
 @Serializable
 private class GraphQLRequest<V>(
@@ -49,7 +50,8 @@ private class PersistedQueryExtension(
 }
 
 /**
- * Intercepts HTTP responses and throws [GraphQLException] if the body contains GraphQL errors.
+ * Throws [GraphQLException] for a non-2xx response whose body carries GraphQL errors. A 2xx response with errors passes
+ * through; [parseGraphQLAs] throws for those.
  *
  * Runs before the `ensureSuccess` check of the suspend [graphQLGet] and `client.post`.
  */
@@ -59,7 +61,10 @@ class GraphQLErrorInterceptor : Interceptor {
         if (response.isSuccessful) return response
         val body = response.peekBody(Long.MAX_VALUE).string()
         val errors = runCatching { body.parseAs<GraphQLResponse<Unit>>().errors }.getOrNull()
-        if (!errors.isNullOrEmpty()) throw GraphQLException(errors.joinToString("\n") { it.message })
+        if (!errors.isNullOrEmpty()) {
+            response.close()
+            throw GraphQLException(errors.joinToString("\n") { it.message })
+        }
         return response
     }
 }
@@ -329,7 +334,7 @@ inline fun <reified T> String.parseGraphQLAs(json: Json = jsonInstance): T {
 }
 
 /**
- * Thrown by [parseGraphQLAs] when the response contains a non-empty `"errors"` array.
+ * Thrown by [parseGraphQLAs] and [GraphQLErrorInterceptor] when the response contains a non-empty `"errors"` array.
  * [message] is the newline-joined concatenation of all error messages.
  */
-class GraphQLException(message: String) : Exception(message)
+class GraphQLException(message: String) : IOException(message)
