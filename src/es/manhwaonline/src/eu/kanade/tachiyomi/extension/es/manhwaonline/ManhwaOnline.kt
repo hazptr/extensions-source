@@ -14,6 +14,7 @@ import okhttp3.OkHttpClient
 import org.jsoup.nodes.Document
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 @Source
@@ -28,13 +29,21 @@ abstract class ManhwaOnline : Madara() {
     override val seriesTypeSelector = "div.summary-heading:contains(Tipo) + div"
     override val altNameSelector = "div.summary-heading:contains(Alternativo) + div"
 
-    override fun OkHttpClient.Builder.configureClient() = rateLimit(permits = 8, period = 10.seconds) {
-        it.pathSegments.first() == mangaSubString
-    }
+    override fun OkHttpClient.Builder.configureClient() = this
+        .apply {
+            // The app's interceptor gives up on a check that wants a tap
+            interceptors().removeAll { it.javaClass.simpleName == "CloudflareInterceptor" }
+        }
+        .addInterceptor(ChallengeInterceptor(baseUrl, network.client.cookieJar))
+        // Leaves time to tick the checkbox
+        .callTimeout(5.minutes)
+        .rateLimit(permits = 8, period = 10.seconds) {
+            it.pathSegments.first() == mangaSubString
+        }
 
     override fun processThumbnail(url: String?, fromSearch: Boolean) = url?.withoutWordPressSize()
 
-    // Chapter pages are behind a Cloudflare check, series pages aren't
+    // Chapter pages are always behind a Cloudflare check, series pages only in some countries
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? = super.getMangaByUrl(
         url.newBuilder().encodedPath(url.encodedPathSegments.take(2).joinToString("/", "/", "/")).build(),
     )
