@@ -17,6 +17,8 @@ import keiyoushi.lint.loc
 import keiyoushi.lint.modelConstructorArguments
 import keiyoushi.lint.modelField
 import keiyoushi.lint.stringValue
+import org.jetbrains.kotlin.asJava.elements.KtLightElement
+import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.uast.UBinaryExpression
 import org.jetbrains.uast.UCallExpression
 import org.jetbrains.uast.UClass
@@ -24,7 +26,9 @@ import org.jetbrains.uast.UElement
 import org.jetbrains.uast.UExpression
 import org.jetbrains.uast.ULiteralExpression
 import org.jetbrains.uast.UastBinaryOperator
+import org.jetbrains.uast.skipParenthesizedExprDown
 import org.jetbrains.uast.toUElement
+import org.jetbrains.uast.tryResolve
 
 /** Stored URLs, descriptions and other values the app or reviewers expect in a given shape. */
 class ContentDetector :
@@ -95,6 +99,7 @@ class ContentDetector :
         val (owner, field) = node.leftOperand.modelField() ?: return
         val text = node.rightOperand.sourcePsi?.text ?: return
         checkModelField(context, owner, field, text, node.rightOperand.asCall(), node.sourcePsi ?: return)
+        checkDescription(context, owner, field, node.rightOperand)
     }
 
     /** [text], stored in [field] of [owner] by an assignment or a constructor argument; reported on [node]. */
@@ -129,6 +134,33 @@ class ContentDetector :
                 "The app already removes the manga title from chapter names",
             )
         }
+    }
+
+    private fun checkDescription(context: JavaContext, owner: String, field: String, value: UExpression?) {
+        if (owner !in SMANGA_FQNS || field != "description" || value?.isSiteText() != true) return
+        context.report(
+            UNESCAPED_DESCRIPTION,
+            value,
+            context.getLocation(value),
+            "Descriptions are Markdown: use `escapeMarkdown()` on plain text, or `toMarkdown()` on an HTML element",
+        )
+    }
+
+    /** Whether this is text as the site sent it: a constructor property (a DTO's field) or the text of a Jsoup element. */
+    private fun UExpression.isSiteText(): Boolean {
+        val call = asCall()
+        if (call != null) {
+            return when (call.methodName) {
+                in TEXT_KEEPING_CALLS -> call.receiver?.isSiteText() == true
+                in ELEMENT_TEXT_CALLS -> call.resolve()?.containingClass?.qualifiedName?.startsWith("org.jsoup.") == true
+                else -> false
+            }
+        }
+        // Another SManga's description is Markdown already
+        if (modelField() != null) return false
+        val resolved = skipParenthesizedExprDown().tryResolve() ?: return false
+        val source = (resolved as? KtLightElement<*, *>)?.kotlinOrigin ?: resolved
+        return source is KtParameter && source.hasValOrVar()
     }
 
     private fun checkHostComparison(context: JavaContext, node: UBinaryExpression) {
@@ -194,7 +226,9 @@ class ContentDetector :
             return
         }
         modelConstructorArguments(node, constructor).forEach { (field, value) ->
-            checkModelField(context, owner, field, value.text, (value.toUElement() as? UExpression).asCall(), value)
+            val expression = value.toUElement() as? UExpression
+            checkModelField(context, owner, field, value.text, expression.asCall(), value)
+            checkDescription(context, owner, field, expression)
         }
     }
 
@@ -204,6 +238,8 @@ class ContentDetector :
 
         // `#/viewer/...` is the site's own hash routing, not hidden data
         private val FRAGMENT = Regex("""^"[^"]*#(?!/)""")
+        private val TEXT_KEEPING_CALLS = setOf("trim", "orEmpty", "takeIf", "takeUnless")
+        private val ELEMENT_TEXT_CALLS = setOf("text", "ownText", "wholeText", "wholeOwnText")
         private val TITLE_STRIP = Regex("""removePrefix\([^)]*[Tt]itle""")
         private val URL_RECEIVER = Regex("""(?i)(url|href)\)?$""")
         private val SOLVER_NAME = Regex("""Turnstile\w*(Solver|Helper|Interceptor|Bypass)""")
@@ -250,6 +286,15 @@ class ContentDetector :
             "Use `MarkdownDescription.Builder` (`rating`, `info`, `field`, `altTitles`, `links`); improve the builder if something is missing.",
         )
 
+        val UNESCAPED_DESCRIPTION = issue<ContentDetector>(
+            "KeiUnescapedDescription",
+            "Site text used as a Markdown description",
+            """
+            `SManga.description` is Markdown, so `*`, `_` or `#` in plain text formats it. Use `escapeMarkdown()` on a
+            single string, `toMarkdown()` on an HTML element, and `MarkdownDescription.Builder` to combine several parts.
+            """,
+        )
+
         val APP_PREFERENCE = issue<ContentDetector>(
             "KeiAppPreference",
             "App preference read by the extension",
@@ -277,7 +322,7 @@ class ContentDetector :
 
         val ISSUES = listOf(
             ABSOLUTE_URL, URL_FRAGMENT, STRIP_MANGA_TITLE, HARDCODED_HOST, URL_STRING_SPLIT, COLLAPSED_TEXT,
-            MANUAL_DESCRIPTION, APP_PREFERENCE, NEXT_FLIGHT_REGEX, CUSTOM_TURNSTILE, ZIP_INPUT_STREAM,
+            MANUAL_DESCRIPTION, UNESCAPED_DESCRIPTION, APP_PREFERENCE, NEXT_FLIGHT_REGEX, CUSTOM_TURNSTILE, ZIP_INPUT_STREAM,
         )
     }
 }

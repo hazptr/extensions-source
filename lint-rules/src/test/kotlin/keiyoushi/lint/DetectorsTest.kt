@@ -1143,6 +1143,34 @@ class DetectorsTest {
     }
 
     @Test
+    fun unescapedDescription() {
+        check(
+            ContentDetector.UNESCAPED_DESCRIPTION,
+            """
+            package test.pkg
+            import keiyoushi.source.model.SManga
+            import org.jsoup.nodes.Element
+            fun String.escapeMarkdown() = this
+            class Dto(private val description: String?, val summary: String) {
+                fun a() = SManga(url = "/a", title = "a", description = description)
+                fun b() = SManga.create().apply { description = this@Dto.description?.trim() }
+                fun escaped() = SManga(url = "/a", title = "a", description = description?.escapeMarkdown())
+            }
+            class Computed(dto: Dto) {
+                val text = dto.summary.escapeMarkdown()
+                fun a() = SManga(url = "/a", title = "a", description = text)
+            }
+            fun c(dto: Dto) = SManga(url = "/a", title = "a", description = dto.summary)
+            fun d(e: Element) = SManga(url = "/a", title = "a", description = e.text())
+            fun copied(other: SManga, built: String) {
+                SManga.create().apply { description = other.description }
+                SManga.create().apply { description = built }
+            }
+            """,
+        ).count(4)
+    }
+
+    @Test
     fun stripMangaTitle() {
         check(
             ContentDetector.STRIP_MANGA_TITLE,
